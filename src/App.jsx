@@ -1,89 +1,68 @@
 import { useEffect, useState } from "react";
+import { useUsers } from "./hooks/useUsers";
+import { useTodos } from "./hooks/useTodos";
 
 function App() {
-  const [todos, setTodos] = useState([]);
-  const [title, setTitle] = useState("");  // 입력 상태
-  const [editingId, setEditingId] = useState(null);  // 수정 중인 todo ID
-  const [editTitle, setEditTitle] = useState("");    // 입력 중인 새 제목
-
-
-  // FastAPI에서 할 일 목록 불러오기
-  const loadTodos = async () => {
-    const res = await fetch("http://127.0.0.1:8000/todos/");
-    const data = await res.json();
-    setTodos(data);
-  };
-
-  const addTodo = async () => {
-    if (title.trim() === "") return;
-
-    await fetch("http://127.0.0.1:8000/todos/", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title })
-    });
-
-    setTitle("");  // 입력창 초기화
-    loadTodos();   // 목록 새로고침
-  };
-
-  const toggleComplete = async (todo) => {
-    await fetch(`http://127.0.0.1:8000/todos/${todo.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ completed: !todo.completed })
-    });
-
-    loadTodos();  // 목록 갱신
-  };
-
-  const startEdit = (todo) => {
-    setEditingId(todo.id);
-    setEditTitle(todo.title);
-  };
-
-  const saveEdit = async (todo) => {
-    if (editTitle.trim() === "") return;
-    
-    await fetch(`http://127.0.0.1:8000/todos/${todo.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({title: editTitle})
-    });
-    console.log(todo.id);
-    console.log(editTitle);
-
-    setEditingId(null);
-    setEditTitle("");
-    loadTodos();  // 목록 새로고침
-  };
-
-  const deleteTodo = async (id) => {
-    await fetch(`http://127.0.0.1:8000/todos/${id}`, {
-      method: "DELETE",
-    });
-
-    loadTodos();  // 삭제 후 목록 다시 불러오기
-  };
-
+  const usersAPI = useUsers();
+  const todosAPI = useTodos(usersAPI.users);
+  
+  // 🚀 초기 데이터 불러오기
   useEffect(() => {
-    loadTodos();
+    usersAPI.loadUsers();
+    todosAPI.loadTodos();
   }, []);
+
+  // 📝 할 일 추가
+  async function handleAddTodo() {
+    if (todosAPI.todoTitleInput.trim() === "") return;
+    await todosAPI.addTodo(todosAPI.todoTitleInput, Number(todosAPI.selectedUserId));
+    todosAPI.setTodoTitleInput("");  // 입력창 초기화
+    todosAPI.setSelectedUserId("");  // 사용자 선택 초기화
+  }
+
+  // 🧑 사용자 추가
+  async function handleAddUser() {
+    await usersAPI.addUser();
+  }
 
   return (
     <div className="p-6 max-w-xl mx-auto">
+
+      {/* 사용자 입력 및 추가 */}
+      <div className="mb-4">
+        <input
+          value={usersAPI.userNameInput}
+          onChange={(e) => usersAPI.setUserNameInput(e.target.value)}
+          placeholder="사용자 이름"
+          className="border p-2 mr-2 rounded"
+        />
+        <button onClick={handleAddUser} className="bg-green-500 text-white px-3 py-1 rounded">
+          사용자 추가
+        </button>
+      </div>
+
       <h1 className="text-2xl font-bold mb-4">할 일 목록</h1>
 
-      {/* 입력창 + 추가 버튼 */}
+      {/* 할 일 입력 */}
       <div className="flex gap-2 mb-4">
         <input
-          value={title}
-          onChange={e => setTitle(e.target.value)}
+          value={todosAPI.todoTitleInput}
+          onChange={(e) => todosAPI.setTodoTitleInput(e.target.value)}
           placeholder="할 일 입력"
           className="border p-2 flex-1 rounded"
         />
+        <select
+          value={todosAPI.selectedUserId}
+          onChange={(e) => todosAPI.setSelectedUserId(e.target.value)}
+          className="border p-2 rounded"
+        >
+          <option value="">사용자 선택</option>
+          {usersAPI.users.map(user => (
+            <option key={user.id} value={user.id}>{user.name}</option>
+          ))}
+        </select>
         <button
-          onClick={addTodo}
+          onClick={handleAddTodo}
           className="bg-blue-500 text-white px-4 py-2 rounded"
         >
           추가
@@ -92,17 +71,17 @@ function App() {
 
       {/* 할 일 목록 */}
       <ul className="space-y-2">
-        {todos.map(todo => (
+        {todosAPI.todos.map(todo => (
           <li key={todo.id} className="border p-2 rounded flex justify-between items-center">
-            {editingId === todo.id ? (
+            {todosAPI.editingTodoId === todo.id ? (
               <>
                 <input
-                  value={editTitle}
-                  onChange={e => setEditTitle(e.target.value)}
+                  value={todosAPI.editingTitle}
+                  onChange={(e) => todosAPI.setEditingTitle(e.target.value)}
                   className="border p-1 mr-2 rounded"
                 />
                 <button
-                  onClick={() => saveEdit(todo)}
+                  onClick={todosAPI.saveEditedTitle}
                   className="bg-green-500 text-white px-2 py-1 rounded text-sm"
                 >
                   저장
@@ -111,21 +90,38 @@ function App() {
             ) : (
               <>
                 <span>{todo.title}</span>
-                <div className="flex gap-2">
+                <div className="flex gap-2 items-center">
+                  {/* 사용자 선택 드롭다운 */}
+                  <select
+                    value={todo.owner?.id || ""}
+                    onChange={(e) =>
+                      todosAPI.changeTodoUser(todo.id, Number(e.target.value))
+                    }
+                    className="border p-1 rounded"
+                  >
+                    <option value="">없음</option>
+                    {usersAPI.users.map(user => (
+                      <option key={user.id} value={user.id}>{user.name}</option>
+                    ))}
+                  </select>
+
                   <button
-                    onClick={() => startEdit(todo)}
+                    onClick={() => {
+                      todosAPI.setEditingTodoId(todo.id);
+                      todosAPI.setEditingTitle(todo.title);
+                    }}
                     className="bg-yellow-400 text-white px-2 py-1 rounded text-sm"
                   >
                     수정
                   </button>
                   <button
-                    onClick={() => toggleComplete(todo)}
+                    onClick={() => todosAPI.toggleTodoCompletion(todo)}
                     className="bg-blue-500 text-white px-2 py-1 rounded text-sm"
                   >
                     {todo.completed ? "✅ 완료" : "❌ 미완료"}
                   </button>
                   <button
-                    onClick={() => deleteTodo(todo.id)}
+                    onClick={() => todosAPI.removeTodo(todo.id)}
                     className="bg-red-500 text-white px-2 py-1 rounded text-sm"
                   >
                     삭제
@@ -136,7 +132,6 @@ function App() {
           </li>
         ))}
       </ul>
-
     </div>
   );
 }
